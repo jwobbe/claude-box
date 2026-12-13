@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "terraform": {
+      "type": "stdio",
+      "command": "terraform-mcp-server",
+      "args": ["stdio", "--toolsets=registry", "--log-level=warn"]
+    }
+  }
+}

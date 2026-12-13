@@ -1,0 +1,324 @@
+#!/usr/bin/env bash
+# lean-local: backtest a LEAN algorithm with the engine built into this image (no Docker needed).
+set -euo pipefail
+# Bash clears -e inside $(...) unless told otherwise, which let failures in functions like
+# compile_csharp go unnoticed.
+shopt -s inherit_errexit
+
+LEAN_HOME="${LEAN_HOME:-/opt/lean}"
+BIN="$LEAN_HOME/bin"
+VENV="$LEAN_HOME/venv"
+SAMPLE_DATA="$LEAN_HOME/src/Data"
+
+log() { printf '[lean-local] %s\n' "$*" >&2; }
+die() { log "error: $*"; exit 1; }
+
+usage() {
+  cat << EOF
+Usage: lean-local backtest <project-dir | algorithm.py | algorithm.cs> [options] [-- launcher args]
+       lean-local info
+
+Runs a backtest on the LEAN engine in $LEAN_HOME (commit $(cat "$LEAN_HOME/commit" 2> /dev/null || echo '?')).
+
+<project-dir> uses the lean CLI layout: main.py, or *.cs files, plus an optional config.json
+with "algorithm-language". C# sources are compiled against the engine's own assemblies.
+
+Options:
+  --data DIR         Data folder. Default: the "data-folder" of the enclosing lean.json
+                     workspace, or LEAN's bundled sample data ($SAMPLE_DATA)
+  --output DIR       Results folder. Default: <project>/backtests/<timestamp>
+  --type-name NAME   Algorithm class name; names the result files. Default: the class LEAN runs.
+                     C#: needed when several unrelated classes derive from QCAlgorithm.
+                     Python: LEAN always runs the last QCAlgorithm subclass in main.py, alphabetically
+  --                 Pass any further args straight to QuantConnect.Lean.Launcher
+
+Python algorithms run on Python 3.11 with the packages in $VENV.
+Add one for this session with: uv pip install --python $VENV/bin/python <pkg>
+EOF
+}
+
+# Echo the lean CLI workspace (folder containing lean.json) at or above $1.
+find_workspace() {
+  local dir="$1"
+  while [[ "$dir" != / ]]; do
+    if [[ -f "$dir/lean.json" ]]; then
+      echo "$dir"
+      return 0
+    fi
+    dir="$(dirname "$dir")"
+  done
+  return 1
+}
+
+default_data_folder() {
+  local ws rel
+  if ws="$(find_workspace "$1")"; then
+    rel="$(grep -oP '"data-folder"\s*:\s*"\K[^"]+' "$ws/lean.json" | head -n1 || true)"
+    rel="${rel:-data}"
+    if [[ "$rel" == /* ]]; then echo "$rel"; else echo "$ws/$rel"; fi
+    return 0
+  fi
+  echo "$SAMPLE_DATA"
+}
+
+detect_language() {
+  local target="$1" lang
+  case "$target" in
+    *.py) echo Python; return ;;
+    *.cs) echo CSharp; return ;;
+  esac
+  if [[ -f "$target/config.json" ]]; then
+    lang="$(grep -oP '"algorithm-language"\s*:\s*"\K[^"]+' "$target/config.json" | head -n1 || true)"
+    if [[ -n "$lang" ]]; then echo "$lang"; return; fi
+  fi
+  if [[ -f "$target/main.py" ]]; then echo Python; return; fi
+  if compgen -G "$target/*.cs" > /dev/null; then echo CSharp; return; fi
+  die "can't tell the language of $target (expected main.py, *.cs or config.json with algorithm-language)"
+}
+
+# Print "NAME leaf" or "NAME base" for each non-abstract class in $2 (a file or folder) that
+# derives from QCAlgorithm, directly or through other classes declared there. "base" means
+# another algorithm class derives from it.
+algorithm_classes() {
+  local lang="$1" target="$2" include pattern
+  if [[ "$lang" == Python ]]; then
+    include='*.py'
+    pattern='(?m)^class\s+\w+\s*\([^)]*\)'
+  else
+    include='*.cs'
+    pattern='\b(?:(?:public|internal|private|protected|sealed|abstract|partial|static|unsafe|new)\s+)*class\s+\w+(?:\s*<[^>{]*>)?\s*:[^{;]*'
+  fi
+  # -z reads each file as one record, so a declaration can span lines; matches come out NUL-separated.
+  grep -rhozP --include="$include" --exclude-dir='.*' --exclude-dir={bin,obj,backtests,__pycache__,venv} \
+      "$pattern" "$target" \
+    | tr '\n\r\t' '   ' | tr '\0' '\n' \
+    | awk '
+      match($0, /class[ ]+[A-Za-z_][A-Za-z0-9_]*/) {
+        head = substr($0, 1, RSTART - 1)
+        name = substr($0, RSTART, RLENGTH); sub(/^class[ ]+/, "", name)
+        bases = substr($0, RSTART + RLENGTH)
+        if (head ~ /(^|[^A-Za-z0-9_])abstract([^A-Za-z0-9_]|$)/) abstract[name] = 1
+        while (gsub(/<[^<>]*>/, "", bases)) ;            # generic arguments
+        sub(/[ ]where[ ].*/, "", bases)                  # C# generic constraints
+        sub(/^[ ]*[:(]/, "", bases); gsub(/[() ]/, "", bases)
+        n = split(bases, b, ",")
+        for (i = 1; i <= n; i++) {
+          if (b[i] ~ /=/) continue                       # Python keyword, e.g. metaclass=
+          sub(/.*\./, "", b[i])                          # namespace or module prefix
+          if (b[i] != "") parents[name] = parents[name] " " b[i]
+        }
+      }
+      END {
+        algo["QCAlgorithm"] = 1; algo["QCAlgorithmFramework"] = 1
+        do {
+          changed = 0
+          for (c in parents) if (!(c in algo)) {
+            n = split(parents[c], b, " ")
+            for (i = 1; i <= n; i++) if (b[i] in algo) { algo[c] = 1; changed = 1; break }
+          }
+        } while (changed)
+        for (c in parents) if (c in algo) {
+          n = split(parents[c], b, " ")
+          for (i = 1; i <= n; i++) extended[b[i]] = 1
+        }
+        for (c in parents) if ((c in algo) && !(c in abstract)) print c, ((c in extended) ? "base" : "leaf")
+      }'
+}
+
+# Echo the algorithm class LEAN will run, choosing it the way LEAN's loader does.
+detect_type_name() {
+  local lang="$1" target="$2" location="${3:-}" name kind main_classes="" found=() leaves=()
+  if [[ "$lang" == Python ]]; then
+    # LEAN creates every QCAlgorithm subclass defined in main.py, in dir() (sorted) order, and keeps
+    # the last one. Classes in the project's other files only matter as base classes.
+    main_classes=" $(grep -oP '^class\s+\K\w+' "$location" | tr '\n' ' ' || true) "
+  fi
+  while read -r name kind; do
+    if [[ "$lang" == Python && "$main_classes" != *" $name "* ]]; then continue; fi
+    found+=("$name")
+    if [[ "$kind" == leaf ]]; then leaves+=("$name"); fi
+  done < <(algorithm_classes "$lang" "$target" | LC_ALL=C sort)
+
+  if [[ "$lang" == Python ]]; then
+    [[ ${#found[@]} -gt 0 ]] || die "no class in $location derives from QCAlgorithm; pass --type-name NAME"
+    if [[ ${#found[@]} -gt 1 ]]; then
+      log "warning: $location defines several algorithm classes (${found[*]}); LEAN runs the last" \
+        "alphabetically, ${found[-1]}. Move base classes to another file to avoid this."
+    fi
+    echo "${found[-1]}"
+  # C#: LEAN runs the only concrete algorithm class, and needs the name when there are several.
+  elif [[ ${#found[@]} -eq 1 ]]; then
+    echo "${found[0]}"
+  elif [[ ${#leaves[@]} -eq 1 ]]; then
+    echo "${leaves[0]}" # the others are concrete base classes of this one
+  elif [[ ${#found[@]} -eq 0 ]]; then
+    die "no concrete class in $target derives from QCAlgorithm; pass --type-name NAME"
+  else
+    die "several algorithm classes in $target (${found[*]}); pick one with --type-name NAME"
+  fi
+}
+
+# Compile C# algorithm sources (a file or a project dir) against the engine's assemblies; echo the dll path.
+compile_csharp() {
+  local src="$1" out="$2" tfm includes build_dir
+  tfm="$(cat "$LEAN_HOME/target-framework")"
+  if [[ -f "$src" ]]; then
+    includes="<Compile Include=\"$src\" />"
+  else
+    includes="<Compile Include=\"$src/**/*.cs\" Exclude=\"$src/bin/**;$src/obj/**;$src/backtests/**\" />"
+  fi
+
+  build_dir="$(mktemp -d)"
+  cat > "$build_dir/LeanAlgorithm.csproj" << EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$tfm</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>LeanAlgorithm</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    $includes
+    <Reference Include="$BIN/*.dll" Private="false" />
+  </ItemGroup>
+</Project>
+EOF
+  log "compiling C# algorithm ($tfm) from $src"
+  local dll="$out/build/LeanAlgorithm.dll"
+  # Remove any dll from an earlier run in a reused --output folder, so it can't be backtested instead.
+  rm -f "$dll"
+  if ! dotnet build "$build_dir/LeanAlgorithm.csproj" -c Release -o "$out/build" -nologo -v q \
+    -p:BaseIntermediateOutputPath="$build_dir/obj/" >&2; then
+    rm -rf "$build_dir"
+    die "C# compile failed; see the errors above"
+  fi
+  rm -rf "$build_dir"
+  [[ -f "$dll" ]] || die "the C# build didn't produce $dll"
+  echo "$dll"
+}
+
+cmd_info() {
+  echo "engine:      $BIN/QuantConnect.Lean.Launcher.dll"
+  echo "commit:      $(cat "$LEAN_HOME/commit" 2> /dev/null || echo '?')"
+  echo "framework:   $(cat "$LEAN_HOME/target-framework" 2> /dev/null || echo '?')"
+  echo "source:      $LEAN_HOME/src"
+  echo "sample data: $SAMPLE_DATA"
+  echo "python:      $("$VENV/bin/python" --version 2>&1) ($VENV)"
+  echo "packages:    $(uv pip list --python "$VENV/bin/python" 2> /dev/null | awk 'NR>2{printf "%s==%s ", $1, $2}')"
+}
+
+# Echo $1 as an absolute path; it needn't exist (callers check that, with a better message).
+abs_path() {
+  [[ -n "$1" ]] || die "empty path"
+  readlink -m -- "$1"
+}
+
+# Die unless option $1 has a value; $2 is the count of arguments left, including the option.
+need_value() {
+  [[ "$2" -ge 2 ]] || die "$1 needs a value"
+}
+
+cmd_backtest() {
+  [[ $# -ge 1 ]] || { usage; exit 2; }
+  [[ "$1" != -* ]] || die "the project or algorithm file comes first: lean-local backtest <project> [options]"
+  local target data="" output="" type_name="" lang location project_dir
+  target="$(abs_path "$1")"
+  shift
+  [[ -e "$target" ]] || die "$target not found"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --data) need_value "$1" $#; data="$(abs_path "$2")"; shift 2 ;;
+      --output) need_value "$1" $#; output="$(abs_path "$2")"; shift 2 ;;
+      --type-name)
+        need_value "$1" $#
+        [[ -n "$2" ]] || die "--type-name needs a value"
+        type_name="$2"; shift 2 ;;
+      --) shift; break ;;
+      *) die "unknown option $1 (use -- before raw launcher args)" ;;
+    esac
+  done
+
+  if [[ -d "$target" ]]; then project_dir="$target"; else project_dir="$(dirname "$target")"; fi
+  lang="$(detect_language "$target")"
+  data="${data:-$(default_data_folder "$project_dir")}"
+  output="${output:-$project_dir/backtests/$(date +%Y-%m-%d_%H-%M-%S)}"
+  [[ -d "$data" ]] || die "data folder $data doesn't exist (pass --data)"
+
+  case "$lang" in
+    Python)
+      location="$target"
+      [[ -d "$target" ]] && location="$target/main.py"
+      [[ -f "$location" ]] || die "$location not found"
+      [[ -n "$type_name" ]] || type_name="$(detect_type_name Python "$target" "$location")"
+
+      # LEAN embeds libpython via pythonnet. The uv-built interpreter is relocatable, so point
+      # PYTHONHOME at it explicitly, and add the venv's packages and AlgorithmImports.py (in $BIN).
+      local base_bin
+      base_bin="$(grep -oP '^home\s*=\s*\K.+' "$VENV/pyvenv.cfg")"
+      export PYTHONHOME
+      PYTHONHOME="$(dirname "$base_bin")"
+      export PYTHONPATH="$BIN:$VENV/lib/python3.11/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+      [[ -e "${PYTHONNET_PYDLL:-}" ]] || die "PYTHONNET_PYDLL (${PYTHONNET_PYDLL:-unset}) doesn't exist"
+      ;;
+    CSharp)
+      [[ -n "$type_name" ]] || type_name="$(detect_type_name CSharp "$target")"
+      location="$(compile_csharp "$target" "$output")"
+      ;;
+    *) die "unsupported language $lang" ;;
+  esac
+
+  local args=(
+    --config "$BIN/config.json"
+    --environment backtesting
+    --close-automatically true
+    --composer-dll-directory "$BIN"
+    --algorithm-language "$lang"
+    --algorithm-location "$location"
+    --algorithm-type-name "$type_name"
+    --data-folder "$data"
+    --results-destination-folder "$output"
+  )
+
+  log "language=$lang type=$type_name data=$data"
+  log "results -> $output"
+  mkdir -p "$output"
+  cd "$output"
+
+  # A reused --output folder still holds the previous run's results, and LEAN appends to log.txt.
+  # Note where this run's log starts, and mark the start time to tell this run's files apart.
+  local log_start started status=0
+  log_start="$(stat -c %s "$output/log.txt" 2> /dev/null || echo 0)"
+  started="$(mktemp)"
+  dotnet "$BIN/QuantConnect.Lean.Launcher.dll" "${args[@]}" "$@" || status=$?
+
+  # pythonnet can abort (SIGABRT, exit 134) while finalizing the embedded interpreter, *after*
+  # LEAN has written all results. Don't report that as a failed backtest.
+  if [[ "$status" -eq 134 && "$lang" == Python ]] \
+    && grep -q 'Analysis Completed and Results Posted' \
+      < <(tail -c "+$((log_start + 1))" "$output/log.txt" 2> /dev/null); then
+    log "warning: Python runtime aborted during engine shutdown after results were posted (known pythonnet issue); results are complete"
+    status=0
+  fi
+
+  local summary
+  summary="$(find "$output" -maxdepth 1 -name '*-summary.json' -newer "$started" -print -quit)"
+  rm -f "$started"
+  if [[ "$status" -eq 0 ]]; then
+    log "done: summary in ${summary:-$output}"
+  else
+    log "backtest failed (exit $status); see $output/log.txt"
+  fi
+  return "$status"
+}
+
+case "${1:-}" in
+  backtest) shift; cmd_backtest "$@" ;;
+  info) cmd_info ;;
+  -h | --help | help | "") usage ;;
+  *) die "unknown command $1 (try: lean-local --help)" ;;
+esac

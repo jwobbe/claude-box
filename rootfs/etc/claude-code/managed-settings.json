@@ -1,0 +1,43 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(claude-box-info)",
+      "Bash(dotnet build:*)",
+      "Bash(dotnet test:*)",
+      "Bash(dotnet format:*)",
+      "Bash(dotnet restore:*)",
+      "Bash(dotnet --list-sdks)",
+      "Bash(dotnet --info)",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run python -m pytest:*)",
+      "Bash(uv sync:*)",
+      "Bash(uv tree:*)",
+      "Bash(uv python list:*)",
+      "Bash(ruff check:*)",
+      "Bash(ruff format:*)",
+      "Bash(uvx ruff:*)",
+      "Bash(lean-local backtest:*)",
+      "Bash(lean-local info)",
+      "Bash(jq:*)",
+      "Bash(shellcheck:*)",
+      "mcp__microsoft-learn",
+      "mcp__plugin_terraform-registry_terraform",
+      "mcp__fred",
+      "mcp__plugin_massive-market-data_massive"
+    ]
+  },
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "600000",
+    "BASH_MAX_TIMEOUT_MS": "1800000"
+  },
+  "managedMcpServers": {
+    "microsoft-learn": {
+      "type": "http",
+      "url": "https://learn.microsoft.com/api/mcp"
+    },
+    "fred": {
+      "type": "http",
+      "url": "https://mcp.stlouisfed.org"
+    }
+  }
+}

@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# claude-box: run Claude Code (or a shell) in the claude-box dev container against the current directory.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-box/config"
+CONTAINER_HOME=/home/dev
+
+# The optional user config (bash) can set the CLAUDE_BOX_* variables below and append to
+# EXTRA_DOCKER_ARGS. It's sourced before the defaults are applied so its settings take effect.
+EXTRA_DOCKER_ARGS=()
+if [[ -f "$CONFIG_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$CONFIG_FILE"
+fi
+
+IMAGE="${CLAUDE_BOX_IMAGE:-claude-box:latest}"
+PREFIX="${CLAUDE_BOX_VOLUME_PREFIX:-claude-box}"
+DOCKER_MODE="${CLAUDE_BOX_DOCKER_MODE:-none}"
+DOCKER_SOCK="${CLAUDE_BOX_DOCKER_SOCK:-/var/run/docker.sock}"
+SHARE_CLAUDE_MD="${CLAUDE_BOX_SHARE_CLAUDE_MD:-1}"
+
+log() { printf '[claude-box] %s\n' "$*" >&2; }
+
+usage() {
+  cat << EOF
+Usage: claude-box [launcher options] [claude args...]
+
+Runs Claude Code in the claude-box container with \$PWD mounted at the same path.
+Launcher options can go anywhere before a \`--\`. All other arguments are passed to \`claude\`
+(or to bash with --shell).
+
+Docker access is off by default. Launcher options:
+  --docker          Share the host's Docker daemon (mounts the host socket; root-equivalent on the host)
+  --dind            Use a private Docker daemon inside the container (runs --privileged)
+  --no-docker       No Docker access (the default; overrides CLAUDE_BOX_DOCKER_MODE in config)
+  --port SPEC       Publish a port, docker -p syntax (repeatable), e.g. --port 5000:5000
+  --shell           Open bash instead of claude; other args go to bash (e.g. --shell -c 'dotnet test')
+  --exec CMD...     Run CMD... instead of claude (everything after --exec is the command)
+  --build [ARGS]    (Re)build the image; extra args go to docker build (e.g. --no-cache)
+  --update          Rebuild only the Claude Code layer (full refresh: --build --pull --no-cache)
+  -h, --help        Show this help (use \`claude-box -- --help\` for claude's help)
+  --                Stop parsing launcher options; everything after it goes to claude unchanged
+
+Examples:
+  claude-box                                  # interactive Claude Code, no Docker access
+  claude-box --dangerously-skip-permissions   # no permission prompts (container is the sandbox)
+  claude-box -p "summarize this repo"         # headless/print mode
+  claude-box --docker                         # Claude can use the host's Docker (e.g. lean backtest)
+  claude-box --dind --port 8080:8080 --shell  # shell with private Docker and a published port
+
+Config: $CONFIG_FILE (bash; e.g. EXTRA_DOCKER_ARGS+=(-v /data:/data:ro))
+EOF
+}
+
+build_image() {
+  log "building $IMAGE from $SCRIPT_DIR (uid $(id -u), gid $(id -g))"
+  docker build \
+    --build-arg "USER_UID=$(id -u)" \
+    --build-arg "USER_GID=$(id -g)" \
+    -t "$IMAGE" \
+    "$@" \
+    "$SCRIPT_DIR"
+}
+
+mode="claude"
+ports=()
+args=() # for claude, or for bash with --shell
+
+# --exec, --build and --update take every argument after them, so they can't follow claude's.
+require_no_args_yet() {
+  [[ ${#args[@]} -eq 0 ]] || { log "$1 must come before '${args[0]}'"; exit 2; }
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --docker) DOCKER_MODE=dood; shift ;;
+    --dind) DOCKER_MODE=dind; shift ;;
+    --no-docker) DOCKER_MODE=none; shift ;;
+    --port)
+      [[ $# -ge 2 ]] || { log "--port needs a value"; exit 2; }
+      ports+=(-p "$2"); shift 2 ;;
+    --shell) mode="shell"; shift ;;
+    --exec) require_no_args_yet "$1"; mode="exec"; shift; args=("$@"); break ;;
+    --build) require_no_args_yet "$1"; shift; build_image "$@"; exit ;;
+    --update)
+      require_no_args_yet "$1"; shift
+      # No --pull: a newer base image would invalidate every layer, not just Claude Code's.
+      build_image --build-arg "CLAUDE_CACHEBUST=$(date +%s)" "$@"; exit ;;
+    -h | --help)
+      # After a claude argument it's claude's, e.g. `claude-box mcp --help`.
+      if [[ ${#args[@]} -gt 0 ]]; then args+=("$1"); shift; else usage; exit 0; fi ;;
+    --)
+      # A leading -- is ours (`claude-box -- --help`). A later one is claude's and is kept,
+      # e.g. `claude-box mcp add NAME -- CMD ARGS...`.
+      [[ ${#args[@]} -gt 0 ]] || shift
+      args+=("$@"); break ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+
+case "$mode" in
+  claude) cmd=(claude "${args[@]}") ;;
+  shell) cmd=(bash "${args[@]}") ;;
+  exec)
+    [[ ${#args[@]} -gt 0 ]] || { log "--exec needs a command"; exit 2; }
+    cmd=("${args[@]}") ;;
+esac
+
+workspace="$PWD"
+if [[ "$workspace" == "/" || "$workspace" == "$HOME" ]]; then
+  log "refusing to mount $workspace as the workspace; cd into a project directory first"
+  exit 1
+fi
+
+if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
+  log "image $IMAGE not found; building it (first build takes a while)"
+  build_image
+fi
+
+name="claude-box-$(basename "$workspace")-$$"
+name="${name//[^a-zA-Z0-9_.-]/-}"
+
+tz="${TZ:-$(cat /etc/timezone 2> /dev/null || echo Etc/UTC)}"
+
+run_args=(
+  run --rm --name "$name" --hostname claude-box
+  # Same path inside and out, so host-daemon bind mounts (docker run -v, lean backtest) resolve.
+  -v "$workspace:$workspace" -w "$workspace"
+  -v "$PREFIX-claude:$CONTAINER_HOME/.claude"
+  -v "$PREFIX-lean:$CONTAINER_HOME/.lean"
+  -v "$PREFIX-nuget:$CONTAINER_HOME/.nuget/packages"
+  -v "$PREFIX-uv-cache:$CONTAINER_HOME/.cache/uv"
+  -v "$PREFIX-npm-cache:$CONTAINER_HOME/.npm"
+  -v "$PREFIX-pre-commit:$CONTAINER_HOME/.cache/pre-commit"
+  -v "$PREFIX-terraform-cache:$CONTAINER_HOME/.cache/terraform"
+  -e "CLAUDE_BOX_DOCKER_MODE=$DOCKER_MODE"
+  -e "TZ=$tz"
+  -e TERM -e COLORTERM
+  -e ANTHROPIC_API_KEY -e CLAUDE_CODE_OAUTH_TOKEN
+  -e GH_TOKEN -e GITHUB_TOKEN
+  # Keys for the Alpaca (paper only) and Massive MCP servers. Unset on the host means unset here.
+  -e ALPACA_API_KEY -e ALPACA_SECRET_KEY -e ALPACA_TOOLSETS -e MASSIVE_API_KEY
+)
+
+if [[ -t 0 && -t 1 ]]; then
+  run_args+=(-it)
+else
+  run_args+=(-i)
+fi
+
+case "$DOCKER_MODE" in
+  dood)
+    if [[ -S "$DOCKER_SOCK" ]]; then
+      run_args+=(-v "$DOCKER_SOCK:/var/run/docker.sock")
+    else
+      log "warning: no Docker socket at $DOCKER_SOCK; docker won't work inside the container"
+    fi
+    run_args+=(--add-host host.docker.internal:host-gateway) ;;
+  dind)
+    run_args+=(--privileged -v "$PREFIX-docker:/var/lib/docker") ;;
+  none) ;;
+  *)
+    log "unknown docker mode '$DOCKER_MODE' (expected dood, dind or none)"
+    exit 2 ;;
+esac
+
+if [[ -f "$HOME/.gitconfig" ]]; then
+  run_args+=(-v "$HOME/.gitconfig:$CONTAINER_HOME/.gitconfig:ro")
+fi
+
+# Your personal global instructions apply inside the box too (read-only).
+if [[ "$SHARE_CLAUDE_MD" == 1 && -f "$HOME/.claude/CLAUDE.md" ]]; then
+  run_args+=(-v "$HOME/.claude/CLAUDE.md:$CONTAINER_HOME/.claude/CLAUDE.md:ro")
+fi
+
+if [[ -n "${SSH_AUTH_SOCK:-}" && -S "$SSH_AUTH_SOCK" ]]; then
+  run_args+=(-v "$SSH_AUTH_SOCK:/run/ssh-agent.sock" -e SSH_AUTH_SOCK=/run/ssh-agent.sock)
+fi
+
+run_args+=("${ports[@]}" "${EXTRA_DOCKER_ARGS[@]}")
+
+exec docker "${run_args[@]}" "$IMAGE" "${cmd[@]}"

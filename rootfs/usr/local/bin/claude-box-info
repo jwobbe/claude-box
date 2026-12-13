@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Print the toolchain available in this container and where things live.
+set -uo pipefail
+
+row() {
+  local name="$1"
+  shift
+  local out
+  if out="$("$@" 2>/dev/null | head -n1)" && [[ -n "$out" ]]; then
+    printf '  %-16s %s\n' "$name" "$out"
+  else
+    printf '  %-16s %s\n' "$name" "(not available)"
+  fi
+}
+
+echo "claude-box toolchain"
+echo
+echo "AI / editors"
+row claude claude --version
+echo
+echo ".NET  (DOTNET_ROOT=${DOTNET_ROOT:-?})"
+row sdks bash -c "dotnet --list-sdks | awk '{print \$1}' | paste -sd' '"
+row runtimes bash -c "dotnet --list-runtimes | awk '/NETCore/{print \$2}' | paste -sd' '"
+row global-tools bash -c "dotnet tool list -g | tail -n +3 | awk '{print \$1\"@\"\$2}' | paste -sd' '"
+echo
+echo "Python"
+row uv uv --version
+row uv-pythons bash -c "uv python list --only-installed | awk '{print \$1}' | sed -E 's/^cpython-([0-9.]+).*/\1/' | sort -uV | paste -sd' '"
+row system-python3 python3 --version
+row uv-tools bash -c "uv tool list | awk '/^[a-z]/{print \$1\"@\"\$2}' | paste -sd' '"
+row PYTHONNET_PYDLL bash -c "readlink -f \"\$PYTHONNET_PYDLL\""
+echo
+echo "LEAN"
+row lean-cli bash -c "lean --version 2>&1 | tail -n1"
+row lean-engine bash -c "echo \"commit \$(cat /opt/lean/commit), \$(cat /opt/lean/target-framework), run with: lean-local\""
+echo
+echo "Containers  (mode=${CLAUDE_BOX_DOCKER_MODE:-unknown})"
+row docker docker --version
+row compose docker compose version
+row buildx docker buildx version
+row daemon docker info --format '{{.ServerVersion}} ({{.OperatingSystem}})'
+echo
+echo "MCP servers  (microsoft-learn, fred: remote, from managed-settings.json)"
+row terraform-mcp bash -c "terraform-mcp-server --version | sed -n 's/^Version: //p'"
+row alpaca-mcp alpaca-mcp-server --version
+row massive-mcp bash -c "uv tool list | awk '/^mcp-massive /{print \$2}'"
+row alpaca-keys bash -c "[[ -n \"\${ALPACA_API_KEY:-}\" && -n \"\${ALPACA_SECRET_KEY:-}\" ]] && echo 'forwarded (alpaca server loads, paper only)'"
+row massive-key bash -c "[[ -n \"\${MASSIVE_API_KEY:-}\" ]] && echo 'forwarded (massive server loads)'"
+row plugin-dirs bash -c "echo \"\${CLAUDE_CODE_PLUGIN_DIRS:-}\" | tr ':' '\n' | xargs -rn1 basename | paste -sd' '"
+echo
+echo "JS / general"
+row node node --version
+row npm npm --version
+row gh gh --version
+row git git --version
+row rg rg --version
+row fd fd --version
+row jq jq --version
+row yq yq --version
+row terraform bash -c "terraform -version | head -n1"
+row terraform-docs terraform-docs --version
+row tflint bash -c "tflint --version | paste -sd' ' | sed 's/ + / /g'"
+row shellcheck bash -c "shellcheck --version | sed -n 2p"
+row hadolint hadolint --version
+row shfmt shfmt --version
+row bwrap bwrap --version
+echo
+echo "Persistent across runs: \$PWD (workspace), ~/.claude, ~/.lean, ~/.nuget/packages, ~/.cache/uv,"
+echo "  ~/.npm, ~/.cache/pre-commit, ~/.cache/terraform"
+echo "Everything else (apt installs, ~/ files, /tmp) is discarded when the container exits."

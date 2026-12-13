@@ -1,0 +1,5 @@
+{
+  "name": "terraform-registry",
+  "version": "1.0.0",
+  "description": "HashiCorp Terraform MCP server (public registry docs only), baked into the claude-box image"
+}

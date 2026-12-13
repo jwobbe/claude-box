@@ -1,0 +1,5 @@
+{
+  "name": "massive-market-data",
+  "version": "1.0.0",
+  "description": "Massive (formerly Polygon.io) market data MCP server, baked into the claude-box image"
+}

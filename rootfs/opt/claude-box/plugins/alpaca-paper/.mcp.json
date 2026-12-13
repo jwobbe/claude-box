@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "alpaca": {
+      "type": "stdio",
+      "command": "alpaca-mcp-server",
+      "env": {
+        "ALPACA_API_KEY": "${ALPACA_API_KEY}",
+        "ALPACA_SECRET_KEY": "${ALPACA_SECRET_KEY}",
+        "ALPACA_PAPER_TRADE": "true",
+        "ALPACA_TOOLSETS": "${ALPACA_TOOLSETS:-account,trading,assets,stock-data,news,corporate-actions}"
+      }
+    }
+  }
+}

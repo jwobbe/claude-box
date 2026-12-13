@@ -1,0 +1,5 @@
+{
+  "name": "alpaca-paper",
+  "version": "1.0.0",
+  "description": "Alpaca MCP server pinned to paper trading, baked into the claude-box image"
+}
