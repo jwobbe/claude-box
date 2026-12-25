@@ -271,6 +271,26 @@ RUN apt-get update \
  && shfmt --version
 USER ${USERNAME}
 
+# ---- Playwright + Chromium --------------------------------------------------
+# Browsers live in a shared dev-owned dir that every binding (Node, .NET, Python) reads through
+# PLAYWRIGHT_BROWSERS_PATH. A binding of the same version (e.g. Microsoft.Playwright 1.66.1) reuses
+# this Chromium; other versions download their own build here at runtime, lost on exit.
+ARG PLAYWRIGHT_VERSION=1.66.1
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+USER root
+RUN install -d -o "${USERNAME}" -g "${USERNAME}" "$PLAYWRIGHT_BROWSERS_PATH"
+USER ${USERNAME}
+RUN npm install -g --no-fund --no-audit "playwright@${PLAYWRIGHT_VERSION}" \
+ && playwright install chromium \
+ && npm cache clean --force
+# Chromium's shared libraries and fonts come from apt, so install-deps needs root.
+USER root
+RUN "/home/${USERNAME}/.npm-global/bin/playwright" install-deps chromium \
+ && rm -rf /var/lib/apt/lists/*
+USER ${USERNAME}
+RUN playwright screenshot --browser chromium 'data:text/html,<p>ok</p>' /tmp/playwright-check.png \
+ && rm /tmp/playwright-check.png
+
 # ---- MCP servers ------------------------------------------------------------
 # Baked in (not npx/uvx at session start) so they start fast and survive container exit. Claude
 # loads them through the plugins in /opt/claude-box/plugins; Microsoft Learn is a remote server

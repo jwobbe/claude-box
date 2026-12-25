@@ -51,6 +51,8 @@ echo
 echo "JS / general"
 row node node --version
 row npm npm --version
+row playwright playwright --version
+row browsers bash -c "ls \"\$PLAYWRIGHT_BROWSERS_PATH\" | paste -sd' '"
 row gh gh --version
 row git git --version
 row rg rg --version

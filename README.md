@@ -10,6 +10,7 @@ directory. The image includes:
 | Python | `uv`/`uvx` with uv-managed Python 3.11–3.14, `ruff`, `pre-commit`. System `python3` stays untouched. |
 | LEAN | QuantConnect `lean` CLI, plus the LEAN engine built from source in `/opt/lean` with a Python 3.11 env and `lean-local` for backtests without Docker |
 | Containers | Docker CLI, buildx, compose, and a full engine for docker-in-docker mode |
+| Browser automation | Playwright CLI with Chromium and its system libraries, in a shared `PLAYWRIGHT_BROWSERS_PATH` that .NET and Python bindings of the same version reuse |
 | MCP servers | Microsoft Learn and FRED (remote), Terraform registry docs, and Alpaca (paper only) and Massive market data when you forward their keys. See [MCP servers](#mcp-servers). |
 | General | git, git-lfs, gh, terraform, tflint (+ azurerm ruleset), terraform-docs, node 24 LTS/npm/npx, ripgrep, fd, fzf, jq, yq, bat, shellcheck, shfmt, hadolint, actionlint, bubblewrap, sqlite3, gcc/make/cmake, network/debug tools |
 
@@ -204,7 +205,7 @@ Reset everything: `docker volume rm claude-box-claude claude-box-lean claude-box
   `DOTNET_CHANNELS` (default `"8.0 9.0 10.0 11.0"`), `PYTHON_VERSIONS`, `NODE_MAJOR`, `UV_VERSION`
   and `YQ_VERSION` (both pinned; pass `latest` to float), `TERRAFORM_VERSION`, `TFLINT_VERSION`,
   `TFLINT_AZURERM_VERSION`, `TERRAFORM_DOCS_VERSION`, `HADOLINT_VERSION`, `ACTIONLINT_VERSION`,
-  `TERRAFORM_MCP_VERSION`, `ALPACA_MCP_VERSION` and `MASSIVE_MCP_VERSION` (pinned).
+  `PLAYWRIGHT_VERSION`, `TERRAFORM_MCP_VERSION`, `ALPACA_MCP_VERSION` and `MASSIVE_MCP_VERSION` (pinned).
 - Per-user launcher config lives in `~/.config/claude-box/config`. It's sourced as bash:
 
   ```bash

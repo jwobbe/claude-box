@@ -51,6 +51,11 @@ You are in **claude-box**, a disposable Ubuntu 24.04 dev container, as user `dev
 Terraform: `terraform` (providers cached in `~/.cache/terraform`), `terraform-docs`, `tflint`
 (azurerm ruleset preinstalled; enable it in `.tflint.hcl` with `plugin "azurerm" { enabled = true }`).
 
+Playwright: the `playwright` CLI, with Chromium and its system libraries, in
+`$PLAYWRIGHT_BROWSERS_PATH`. Pin `Microsoft.Playwright` / `@playwright/test` to `playwright --version`
+to reuse it. Other versions download their own browser at runtime, lost on exit. Don't run
+`install-deps` or `--with-deps`.
+
 Other tools on PATH: `rg`, `fd`, `fzf`, `tree`, `bat`, `jq`, `yq` (mikefarah v4), `sqlite3`, `git`,
 `git-lfs`, `gh`, `node`/`npm`/`npx`, `gcc`/`make`/`cmake`, `shellcheck`, `shfmt`, `hadolint`,
 `actionlint`, `bwrap`, `htop`, `lsof`, `strace`, `ss`, `dig`, `nc`, `curl`.
