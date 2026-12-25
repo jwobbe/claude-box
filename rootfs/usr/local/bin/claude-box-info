@@ -62,6 +62,7 @@ row terraform-docs terraform-docs --version
 row tflint bash -c "tflint --version | paste -sd' ' | sed 's/ + / /g'"
 row shellcheck bash -c "shellcheck --version | sed -n 2p"
 row hadolint hadolint --version
+row actionlint bash -c "actionlint --version | head -n1"
 row shfmt shfmt --version
 row bwrap bwrap --version
 echo

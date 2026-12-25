@@ -53,4 +53,4 @@ Terraform: `terraform` (providers cached in `~/.cache/terraform`), `terraform-do
 
 Other tools on PATH: `rg`, `fd`, `fzf`, `tree`, `bat`, `jq`, `yq` (mikefarah v4), `sqlite3`, `git`,
 `git-lfs`, `gh`, `node`/`npm`/`npx`, `gcc`/`make`/`cmake`, `shellcheck`, `shfmt`, `hadolint`,
-`bwrap`, `htop`, `lsof`, `strace`, `ss`, `dig`, `nc`, `curl`.
+`actionlint`, `bwrap`, `htop`, `lsof`, `strace`, `ss`, `dig`, `nc`, `curl`.

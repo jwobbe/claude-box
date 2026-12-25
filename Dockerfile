@@ -250,6 +250,19 @@ RUN tmp="$(mktemp -d)" \
  && rm -rf "$tmp" \
  && hadolint --version
 
+# actionlint (GitHub Actions workflow linter). Runs shellcheck on `run:` steps when it's on PATH.
+ARG ACTIONLINT_VERSION=1.7.12
+RUN tmp="$(mktemp -d)" \
+ && base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}" \
+ && tgz="actionlint_${ACTIONLINT_VERSION}_linux_$(dpkg --print-architecture).tar.gz" \
+ && curl -fsSL "${base}/${tgz}" -o "${tmp}/${tgz}" \
+ && curl -fsSL "${base}/actionlint_${ACTIONLINT_VERSION}_checksums.txt" -o "${tmp}/checksums.txt" \
+ && (cd "$tmp" && grep " ${tgz}\$" checksums.txt | sha256sum -c -) \
+ && tar -xzf "${tmp}/${tgz}" -C "$tmp" actionlint \
+ && install -m 0755 "${tmp}/actionlint" /usr/local/bin/actionlint \
+ && rm -rf "$tmp" \
+ && actionlint --version
+
 # shfmt (shell formatter). Ubuntu's package, as upstream releases publish no checksums. Its own
 # layer so the base apt layer stays untouched.
 RUN apt-get update \
