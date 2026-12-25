@@ -73,6 +73,8 @@ ENV DOTNET_ROOT=/usr/share/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     NUGET_XMLDOC_MODE=skip
+# Appended (not prepended) so it can't shadow system binaries; picks up SDK launchers such as dnx.
+ENV PATH=${PATH}:${DOTNET_ROOT}
 
 # A channel without a GA release yet (e.g. a .NET preview/RC) falls back to the latest preview build.
 RUN curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
@@ -82,6 +84,7 @@ RUN curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
         || /tmp/dotnet-install.sh --channel "$channel" --quality preview --install-dir "$DOTNET_ROOT" --no-path; \
     done \
  && ln -s "$DOTNET_ROOT/dotnet" /usr/local/bin/dotnet \
+ && if [ -e "$DOTNET_ROOT/dnx" ]; then ln -s "$DOTNET_ROOT/dnx" /usr/local/bin/dnx; fi \
  && rm /tmp/dotnet-install.sh \
  && dotnet --list-sdks
 
