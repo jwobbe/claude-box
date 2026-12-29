@@ -339,7 +339,8 @@ RUN echo "claude cachebust: ${CLAUDE_CACHEBUST}" \
 # Scripts and Claude's environment guide go last so editing them is a fast rebuild.
 USER root
 COPY rootfs/ /
-RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/claude-box-info /usr/local/bin/lean-local \
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/claude-box-info \
+      /usr/local/bin/claude-box-notify /usr/local/bin/lean-local \
  && chmod 0644 /etc/claude-code/CLAUDE.md /etc/claude-code/managed-settings.json \
  && chmod -R a+rX /opt/claude-box
 

@@ -48,6 +48,9 @@ row alpaca-keys bash -c "[[ -n \"\${ALPACA_API_KEY:-}\" && -n \"\${ALPACA_SECRET
 row massive-key bash -c "[[ -n \"\${MASSIVE_API_KEY:-}\" ]] && echo 'forwarded (massive server loads)'"
 row plugin-dirs bash -c "echo \"\${CLAUDE_CODE_PLUGIN_DIRS:-}\" | tr ':' '\n' | xargs -rn1 basename | paste -sd' '"
 echo
+echo "Notifications"
+row ntfy bash -c "[[ -n \"\${NTFY_URL:-}\" ]] && echo 'configured, send with: claude-box-notify MESSAGE'"
+echo
 echo "JS / general"
 row node node --version
 row npm npm --version

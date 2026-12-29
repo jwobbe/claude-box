@@ -44,7 +44,7 @@ On first run, log in from inside Claude Code (`/login`). The login is stored in 
 (from `claude setup-token`) on the host, and the launcher forwards it. `GH_TOKEN`/`GITHUB_TOKEN`,
 `~/.gitconfig` (read-only), your SSH agent and `~/.claude/CLAUDE.md` (read-only) are forwarded too,
 as are `ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_TOOLSETS` and `MASSIVE_API_KEY` when set (see
-[MCP servers](#mcp-servers)).
+[MCP servers](#mcp-servers)), and `NTFY_URL` (see [Notifications](#notifications)).
 
 ## Docker inside the box
 
@@ -137,6 +137,31 @@ export MASSIVE_API_KEY=...
   `ALPACA_MCP_VERSION=<x.y.z>` or `MASSIVE_MCP_VERSION=<git tag>`, or change the defaults in the
   `Dockerfile`. These
   layers come after the LEAN build, so a bump doesn't rebuild LEAN.
+
+## Notifications
+
+Claude can send push notifications through [ntfy](https://ntfy.sh). Export your topic URL on the
+host, for example in `~/.config/claude-box/config`:
+
+```bash
+export NTFY_URL=https://ntfy.sh/<your-topic>
+```
+
+Then ask for it ("notify me when the backtest finishes"), or run it yourself in the box:
+
+```bash
+claude-box-notify -t "Backtest" -p high "Finished"
+```
+
+Claude Code also notifies you by itself when a permission prompt has waited about six seconds without
+you typing. This is a `Notification` hook in `managed-settings.json`. The message is generic and
+doesn't include the command or project, and nothing is sent when `NTFY_URL` is unset.
+
+- Anyone who knows the topic can read and post to it, so use a long random name and keep it out of
+  the repo. The URL is only passed at run time and isn't stored in the image.
+- The command is pre-approved, so Claude can notify you while you're away from the keyboard.
+- Like the API keys, `NTFY_URL` is an ordinary environment variable that Bash commands in the box
+  can read.
 
 ## LEAN quick start
 
@@ -235,9 +260,10 @@ Reset everything: `docker volume rm claude-box-claude claude-box-lean claude-box
 Dockerfile
 claude-box                               # host launcher
 rootfs/etc/claude-code/CLAUDE.md         # short tool guide Claude always loads in the container
-rootfs/etc/claude-code/managed-settings.json  # pre-approved commands, Bash timeouts
+rootfs/etc/claude-code/managed-settings.json  # pre-approved commands, Bash timeouts, permission notification hook
 rootfs/opt/claude-box/skills/            # on-demand skills: dotnet, python, lean, docker
 rootfs/opt/claude-box/plugins/           # plugins that load the stdio MCP servers (terraform, alpaca, massive)
 rootfs/usr/local/bin/docker-entrypoint.sh  # volume ownership, MCP plugin dirs, docker socket group / dind startup, drops to `dev`
 rootfs/usr/local/bin/claude-box-info     # prints the installed toolchain
+rootfs/usr/local/bin/claude-box-notify   # sends a push notification to $NTFY_URL
 ```

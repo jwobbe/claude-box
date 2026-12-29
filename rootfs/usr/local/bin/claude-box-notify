@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Send a push notification to the ntfy topic in $NTFY_URL. The URL works like a password (anyone
+# who knows it can read and post), so it comes from the host environment and is never printed.
+set -euo pipefail
+
+usage() {
+  cat << 'USAGE'
+Usage: claude-box-notify [-t TITLE] [-p PRIORITY] MESSAGE...
+
+  -t TITLE      Notification title (default: Claude Code)
+  -p PRIORITY   min, low, default, high or urgent (default: default)
+
+Needs NTFY_URL, exported on the host and forwarded by the claude-box launcher.
+USAGE
+}
+
+die() { printf 'claude-box-notify: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+title="Claude Code"
+priority=default
+while getopts ':t:p:h' opt; do
+  case "$opt" in
+    t) title="$OPTARG" ;;
+    p) priority="$OPTARG" ;;
+    h) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+[[ $# -gt 0 && -n "$*" ]] || { usage >&2; exit 2; }
+case "$priority" in
+  min | low | default | high | urgent) ;;
+  *) die "unknown priority '$priority'" 2 ;;
+esac
+[[ -n "${NTFY_URL:-}" ]] || die "NTFY_URL is not set; export it on the host and restart claude-box"
+[[ "$NTFY_URL" =~ ^https?://[^[:space:]\"\\]+$ ]] || die "NTFY_URL is not a valid http(s) URL"
+
+# The URL goes in on stdin to keep it out of the process list. The response is discarded because
+# it contains the topic. --data-raw, unlike --data, doesn't treat a leading @ as a file name.
+printf 'url = "%s"\n' "$NTFY_URL" | curl --config - \
+  --fail --silent --show-error --max-time 15 --output /dev/null \
+  --header "Title: ${title//[$'\r\n']/ }" \
+  --header "Priority: $priority" \
+  --data-raw "$*" || die "sending failed"
+
+echo "Notification sent"

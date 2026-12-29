@@ -2,6 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(claude-box-info)",
+      "Bash(claude-box-notify:*)",
       "Bash(dotnet build:*)",
       "Bash(dotnet test:*)",
       "Bash(dotnet format:*)",
@@ -29,6 +30,21 @@
   "env": {
     "BASH_DEFAULT_TIMEOUT_MS": "600000",
     "BASH_MAX_TIMEOUT_MS": "1800000"
+  },
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$NTFY_URL\" ] || claude-box-notify -p high 'Claude is waiting for your permission'",
+            "async": true,
+            "timeout": 20
+          }
+        ]
+      }
+    ]
   },
   "managedMcpServers": {
     "microsoft-learn": {

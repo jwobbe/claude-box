@@ -141,6 +141,8 @@ run_args=(
   -e GH_TOKEN -e GITHUB_TOKEN
   # Keys for the Alpaca (paper only) and Massive MCP servers. Unset on the host means unset here.
   -e ALPACA_API_KEY -e ALPACA_SECRET_KEY -e ALPACA_TOOLSETS -e MASSIVE_API_KEY
+  # ntfy topic URL for claude-box-notify. Passed by name, so the value stays out of docker's arguments.
+  -e NTFY_URL
 )
 
 if [[ -t 0 && -t 1 ]]; then

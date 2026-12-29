@@ -27,6 +27,12 @@ You are in **claude-box**, a disposable Ubuntu 24.04 dev container, as user `dev
   Check Terraform with `terraform init -backend=false`, `terraform validate` and `tflint`; for
   `plan`, ask the user to run it and paste the output.
 
+## Notifications
+
+`claude-box-notify [-t TITLE] [-p PRIORITY] MESSAGE` pushes to the user's phone through ntfy when
+`NTFY_URL` is set. Use it when the user asks to be notified. Never echo, print or store `NTFY_URL`,
+and keep secrets, code and personal details out of messages: they go through a third-party service.
+
 ## MCP servers (built in)
 
 - `microsoft-learn`: current .NET, C# and Azure docs. Check APIs here instead of relying on memory.
