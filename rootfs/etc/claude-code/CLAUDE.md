@@ -62,6 +62,14 @@ Playwright: the `playwright` CLI, with Chromium and its system libraries, in
 to reuse it. Other versions download their own browser at runtime, lost on exit. Don't run
 `install-deps` or `--with-deps`.
 
+Security and API testing: `gitleaks` (secrets; pass `--redact` so they aren't printed), `osv-scanner`
+(vulnerable dependencies), `semgrep` (metrics are off, so `--config auto` fails; name a ruleset such
+as `--config p/csharp`), `schemathesis` (API tests from an OpenAPI/GraphQL schema; it sends many
+requests, including writes, so only target local or test APIs). Pre-approved only in these exact forms,
+run from the repo root: `gitleaks dir --redact`, `gitleaks git --redact`, `osv-scanner scan source -r .`,
+`semgrep scan --config p/<default|security-audit|csharp|python|dockerfile|terraform>` and
+`schemathesis run http://localhost:<port>/<path>.json`.
+
 Other tools on PATH: `rg`, `fd`, `fzf`, `tree`, `bat`, `jq`, `yq` (mikefarah v4), `sqlite3`, `git`,
 `git-lfs`, `gh`, `node`/`npm`/`npx`, `gcc`/`make`/`cmake`, `shellcheck`, `shfmt`, `hadolint`,
 `actionlint`, `bwrap`, `htop`, `lsof`, `strace`, `ss`, `dig`, `nc`, `curl`.

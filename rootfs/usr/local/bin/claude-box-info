@@ -69,6 +69,10 @@ row shellcheck bash -c "shellcheck --version | sed -n 2p"
 row hadolint hadolint --version
 row actionlint bash -c "actionlint --version | head -n1"
 row shfmt shfmt --version
+row gitleaks gitleaks version
+row osv-scanner osv-scanner --version
+row semgrep semgrep --version
+row schemathesis schemathesis --version
 row bwrap bwrap --version
 echo
 echo "Persistent across runs: \$PWD (workspace), ~/.claude, ~/.lean, ~/.nuget/packages, ~/.cache/uv,"

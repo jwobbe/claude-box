@@ -322,6 +322,50 @@ RUN uv tool install "mcp_massive @ git+https://github.com/massive-com/mcp_massiv
  && uv cache clean \
  && mcp_massive --help > /dev/null
 
+# ---- Security scanners and API testing --------------------------------------
+# gitleaks (secret scanner). Release assets call amd64 "x64".
+ARG GITLEAKS_VERSION=8.30.1
+USER root
+RUN tmp="$(mktemp -d)" \
+ && case "$(dpkg --print-architecture)" in amd64) arch=x64 ;; *) arch="$(dpkg --print-architecture)" ;; esac \
+ && base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}" \
+ && tgz="gitleaks_${GITLEAKS_VERSION}_linux_${arch}.tar.gz" \
+ && curl -fsSL "${base}/${tgz}" -o "${tmp}/${tgz}" \
+ && curl -fsSL "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o "${tmp}/checksums.txt" \
+ && (cd "$tmp" && grep " ${tgz}\$" checksums.txt | sha256sum -c -) \
+ && tar -xzf "${tmp}/${tgz}" -C "$tmp" gitleaks \
+ && install -m 0755 "${tmp}/gitleaks" /usr/local/bin/gitleaks \
+ && rm -rf "$tmp" \
+ && gitleaks version
+
+# osv-scanner (known vulnerabilities in dependencies, looked up on osv.dev).
+ARG OSV_SCANNER_VERSION=2.8.1
+RUN tmp="$(mktemp -d)" \
+ && base="https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}" \
+ && bin="osv-scanner_linux_$(dpkg --print-architecture)" \
+ && curl -fsSL "${base}/${bin}" -o "${tmp}/${bin}" \
+ && curl -fsSL "${base}/osv-scanner_SHA256SUMS" -o "${tmp}/SHA256SUMS" \
+ && (cd "$tmp" && grep " ${bin}\$" SHA256SUMS | sha256sum -c -) \
+ && install -m 0755 "${tmp}/${bin}" /usr/local/bin/osv-scanner \
+ && rm -rf "$tmp" \
+ && osv-scanner --version
+USER ${USERNAME}
+
+# semgrep (static analysis), with usage metrics and update checks off. `--config auto` refuses to
+# run without metrics; name a ruleset instead, e.g. `--config p/csharp`.
+ARG SEMGREP_VERSION=1.190.0
+ENV SEMGREP_SEND_METRICS=off \
+    SEMGREP_ENABLE_VERSION_CHECK=0
+RUN uv tool install "semgrep==${SEMGREP_VERSION}" \
+ && uv cache clean \
+ && semgrep --version
+
+# schemathesis (property-based API tests from an OpenAPI or GraphQL schema).
+ARG SCHEMATHESIS_VERSION=4.36.5
+RUN uv tool install "schemathesis==${SCHEMATHESIS_VERSION}" \
+ && uv cache clean \
+ && schemathesis --version
+
 # ---- Volume mount points ----------------------------------------------------
 # A new named volume copies its mount point's ownership from the image, so these must exist and
 # be dev-owned. Created after the cache cleanups above: `dotnet nuget locals all --clear` deletes
